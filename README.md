@@ -52,18 +52,47 @@ Hard gates wired into every Rust repo's CI (`.github/workflows/audit.yml`):
 
 Renovate (per-repo `renovate.json` extending `renovate-base.json`) applies:
 
-* `rangeStrategy: "pin"` -- never widens version ranges.
+* `mode: "full"` -- Renovate opens branches, pull requests and the
+  Dependency Dashboard issue. A hosted Renovate app installed on all of an
+  organization's repositories can default to silent mode, where it only
+  scans and writes nothing to the repository; the preset states the
+  intent so a repository that extends it is not left silent. Until the
+  first Dependency Dashboard issue appears in a consumer repository, the
+  app has not run there in full mode: check the app's organization
+  settings and job logs.
+* `rangeStrategy: "pin"` -- never widens version ranges. Rust is the
+  exception: `update-lockfile` keeps the `Cargo.toml` requirements and
+  moves `Cargo.lock` (which already pins every version), raising a
+  requirement only when the new version falls outside it. Exact pins in
+  `Cargo.toml` would break resolution between the workspace crates that
+  depend on one another.
 * `minimumReleaseAge: "7 days"` -- one-week buffer between an upstream
   upload and our PR. Single most effective defense against same-day
   malicious uploads.
 * `automerge: false` -- always operator-approved.
 * Weekly schedule (`before 06:00 on monday`) so dep churn does not
   interleave with release cycles.
-* EDAMAME workspace crates (`edamame_core`, `flodbadd`, ...) are
-  explicitly disabled from Renovate management because their lockfile
-  cascade is owned by `commit_all.sh` in `edamame_app`.
+* The Rust toolchain (`rust-toolchain.toml`, the `rust-toolchain`
+  manager) moves only when approved from the Dependency Dashboard: a new
+  toolchain adds and renames clippy lints, so its bump recounts the
+  clippy ratchet baselines and lands in every repository together.
+* No lock-file maintenance for `Cargo.lock`: it reruns `cargo update` on
+  the whole lock, our own git dependencies included, and no package rule
+  can exclude a crate from it. Third-party crates move one by one.
+* EDAMAME workspace crates (`edamame_*`, `flodbadd`, `undeadlock`,
+  `threatmodels-rs`, `extended-isolation-forest`) are disabled in every
+  Renovate manager, by name and by git URL, because their lockfile
+  cascade is owned by `commit_all.sh` in `edamame_app`. Our forks of
+  third-party crates (`mdns`, `swift-rs`, `if-watch`, `dns-parser`) are
+  disabled by git URL only, so the crates.io packages of the same names
+  stay managed: a fork moves with the change that needs it.
 * `pinDigests: true` on `github-actions` so workflows reference commit
-  SHAs (defense against tag-rewrite attacks).
+  SHAs (defense against tag-rewrite attacks). Every `uses:` already
+  carries one in the tree, in the form `owner/repo@<40-hex sha> # v1.2.3`
+  (branch refs as `# main`), and Renovate bumps the digest and the comment
+  together. The one exception is our own posture action,
+  `edamametechnologies/edamame_posture_action@v1`, which Renovate leaves
+  alone (see below).
 
 The full operational policy (when `commit_all.sh` runs the
 `cargo deny check advisories` gate, how new advisories are triaged,
@@ -102,6 +131,41 @@ RustSec entries appear in the DB after detection, not at upload time.
 `github-actions` manager. Tag references in `.github/workflows/*.yml`
 are rewritten to immutable commit SHAs. When the maintainer ships a
 real new version, Renovate opens a PR to bump the SHA, operator-reviewable.
+
+The pins are in the tree, not only in Renovate's config: a repository
+without a `renovate.json` (or where Renovate does not run) is still
+pinned. `edamame_app/tools/pin_actions.py` writes and checks them
+(standard library only, read-only GitHub API calls, cached):
+
+* `pin_actions.py --check <repo>...` exits non-zero on any `uses:` that
+  is not a 40-hex commit SHA (local `./` actions and the named exemption
+  below excepted); it reads `.github/workflows/`, `action.yml` and the
+  `*.yml.template` files such as this repository's `audit.yml.template`;
+* `pin_actions.py <repo>...` pins what is not pinned yet (after a merge
+  brought a new `@v4`), keeping the ref as the trailing comment;
+* `pin_actions.py --upgrade --only owner/action <repo>...` is the version
+  bump: it moves the pin to the newest tag of the same major
+  (`# v4.2.2` -> the commit of `v4` -> its exact tag). An exact tag never
+  moves without it;
+* `pin_actions.py --refresh --only edamametechnologies/.github/ <repo>...`
+  moves the `# main` pins of the org's reusable workflows
+  (`slack-notify.yml`) to the commit main names now. Run it after a change
+  to the reusable workflow has MERGED on the org's main, never before: a
+  caller is never pinned to a commit that is not on that main. The order is
+  the org repository's PR first, then the callers' re-pin.
+
+The org's reusable workflows are pinned like third-party actions: they
+receive secrets and the caller's token, and a branch would run whatever
+was pushed last.
+
+One reference is exempt, by name, in `pin_actions.py` (`EXEMPT`) and in
+`renovate-base.json`: our own posture action,
+`edamametechnologies/edamame_posture_action@v1`. Only an organization admin
+moves `v1` (`v*` tags are admin-only), after the release is verified, and
+`release_all.sh` decides what the release jobs will do from `action.yml`
+at `refs/tags/v1`: a commit pin would keep every gate on the action and
+posture release it names. Any other reference to that action (`@main`, an
+exact `@v1.2.8`) is checked like every other `uses:`.
 
 ### 3. Yanked / known-CVE / banned-license / banned-source slipping into the lockfile
 

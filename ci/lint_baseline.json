@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "note": "Findings per file and code (ci/lint_ratchet.py). Lower them with: python3 ci/lint_ratchet.py update",
+  "severity": "warning",
+  "shellcheck_version": "0.11.0",
+  "actionlint_version": "1.7.12",
+  "shellcheck_total": 0,
+  "shellcheck": {},
+  "actionlint_total": 0,
+  "actionlint": {}
+}

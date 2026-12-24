@@ -1,6 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "EDAMAME workspace Renovate base config. Per-repo renovate.json files extend this via 'github>edamametechnologies/edamame_supply_chain:renovate-base.json'.",
+  "description": "EDAMAME workspace Renovate base config. Per-repo renovate.json files extend this via 'github>edamametechnologies/edamame_supply_chain:renovate-base.json'. mode full: the repositories that extend this preset want branches, pull requests and the Dependency Dashboard issue, whatever silent default the hosting app applies to an installation on all repositories.",
+  "mode": "full",
   "extends": [
     "config:recommended",
     ":semanticCommits",
@@ -21,6 +22,10 @@
     "schedule": ["before 06:00 on monday"],
     "automerge": false
   },
+  "cargo": {
+    "description": "No lock-file maintenance for Cargo.lock: it reruns `cargo update` on the whole lock, our git dependencies included, which no package rule can exclude. Third-party crates move one by one (`cargo update -p <crate> --precise`), our own through commit_all.sh.",
+    "lockFileMaintenance": { "enabled": false }
+  },
   "vulnerabilityAlerts": {
     "enabled": true,
     "labels": ["security", "dependencies"],
@@ -34,21 +39,28 @@
       "automerge": false
     },
     {
-      "description": "EDAMAME workspace crates: handled by commit_all.sh, NOT by Renovate. Disable so Renovate does not race the lockfile cascade.",
-      "matchManagers": ["cargo"],
-      "matchPackageNames": [
-        "edamame_core",
-        "edamame_foundation",
-        "edamame_helper",
-        "edamame_posture",
-        "edamame_cli",
-        "edamame_backend",
+      "description": "Our own crates, in every manager: commit_all.sh in edamame_app moves them (Cargo.toml and Cargo.lock), never Renovate, which would race its lockfile cascade. Matched by the name the manifest gives them (depName): the packageName of a git dependency is its URL, matched by the next rule.",
+      "matchDepNames": [
+        "edamame_*",
         "flodbadd",
         "undeadlock",
         "threatmodels_rs",
+        "threatmodels-rs",
         "extended-isolation-forest"
       ],
       "enabled": false
+    },
+    {
+      "description": "The same crates by their git URL, the packageName Renovate gives a git dependency, and our forks of third-party crates (mdns as wez-mdns, swift-rs, if-watch, dns-parser), by URL only so that the crates.io packages of the same names stay Renovate's. A fork moves with the change that needs it, never on Renovate's schedule.",
+      "matchPackageNames": [
+        "/^https://github\\.com/edamametechnologies/(edamame_[A-Za-z0-9_-]+|flodbadd|undeadlock|threatmodels-rs|extended-isolation-forest|mdns|swift-rs|if-watch|dns-parser)(\\.git)?$/"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Rust: keep the Cargo.toml requirements and move Cargo.lock. Pinning them (=x.y.z) would break resolution between the workspace crates that depend on one another (two exact pins of one crate cannot both hold); Cargo.lock already pins every version. A requirement is raised only when the new version falls outside it.",
+      "matchManagers": ["cargo"],
+      "rangeStrategy": "update-lockfile"
     },
     {
       "description": "Major Rust dep bumps: explicit review label, no auto-batch with patch bumps.",
@@ -64,9 +76,21 @@
       "groupName": "rust-deps-weekly"
     },
     {
+      "description": "The Rust toolchain (rust-toolchain.toml) moves only on approval from the Dependency Dashboard: a new toolchain adds and renames clippy lints, so the bump recounts the clippy baselines (ci/clippy_ratchet.py update) and lands in every repository at once, never as one repository's PR.",
+      "matchManagers": ["rust-toolchain"],
+      "dependencyDashboardApproval": true
+    },
+    {
       "description": "GitHub Actions: pin to commit SHAs, not tags (defends against tag-rewrite supply-chain attacks).",
       "matchManagers": ["github-actions"],
       "pinDigests": true
+    },
+    {
+      "description": "Our own posture action stays on its moving v1 tag, unpinned and unmanaged: an admin moves v1 after verifying a release (v* tags are admin-only), and release_all.sh reads action.yml at refs/tags/v1 to decide what its jobs will do. A digest would freeze every gate on the release it names. edamame_app/tools/pin_actions.py exempts the same reference.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["edamametechnologies/edamame_posture_action"],
+      "pinDigests": false,
+      "enabled": false
     },
     {
       "description": "GitHub Actions from edamametechnologies/* are first-party, no minimum-release-age delay.",
