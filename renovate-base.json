@@ -1,42 +1,150 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "EDAMAME workspace Renovate base config. Per-repo renovate.json files extend this via 'github>edamametechnologies/edamame_supply_chain:renovate-base.json'. mode full: the repositories that extend this preset want branches, pull requests and the Dependency Dashboard issue, whatever silent default the hosting app applies to an installation on all repositories.",
+  "description": "EDAMAME workspace Renovate base config. Per-repo renovate.json files extend this via 'github>edamametechnologies/edamame_supply_chain:renovate-base.json'. The workspace runs Renovate itself, as a scheduled workflow of its own; no hosted app is involved. mode full: branches, pull requests and the Dependency Dashboard issue.",
   "mode": "full",
   "extends": [
     "config:recommended",
     ":semanticCommits",
     ":dependencyDashboard"
   ],
+  "enabledManagers": [
+    "cargo",
+    "rust-toolchain",
+    "pub",
+    "swift",
+    "pip_requirements",
+    "npm",
+    "github-actions",
+    "custom.regex"
+  ],
   "timezone": "Europe/Paris",
   "schedule": [
-    "before 06:00 on monday"
+    "* * 1-7 * 1"
   ],
-  "prConcurrentLimit": 5,
+  "updateNotScheduled": false,
+  "rebaseWhen": "conflicted",
+  "prConcurrentLimit": 2,
   "prHourlyLimit": 0,
+  "automerge": false,
   "rangeStrategy": "pin",
-  "rebaseWhen": "behind-base-branch",
-  "labels": ["dependencies"],
+  "labels": [
+    "dependencies"
+  ],
   "minimumReleaseAge": "7 days",
   "lockFileMaintenance": {
-    "enabled": true,
-    "schedule": ["before 06:00 on monday"],
-    "automerge": false
+    "description": "Never: it moves a whole lockfile at once, our git dependencies included, and applies no release age to what it pulls in. Dependencies move one by one.",
+    "enabled": false
   },
-  "cargo": {
-    "description": "No lock-file maintenance for Cargo.lock: it reruns `cargo update` on the whole lock, our git dependencies included, which no package rule can exclude. Third-party crates move one by one (`cargo update -p <crate> --precise`), our own through commit_all.sh.",
-    "lockFileMaintenance": { "enabled": false }
-  },
+  "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
+    "description": "The fast lane: any day, no release age, outside the limit above, one pull request per dependency, on the lowest version that carries the fix. Labelled priority. The title, the branch and the body say which version moves, not why, and leave out the upstream release notes: most of these repositories are public, and the fix is not released when the pull request opens.",
     "enabled": true,
-    "labels": ["security", "dependencies"],
+    "labels": [
+      "priority",
+      "dependencies"
+    ],
     "minimumReleaseAge": "0 days",
-    "automerge": false
+    "automerge": false,
+    "commitMessageSuffix": "",
+    "branchTopic": "{{{depNameSanitized}}}-priority",
+    "prBodyTemplate": "{{{header}}}{{{table}}}{{{warnings}}}{{{configDescription}}}{{{controls}}}{{{footer}}}"
   },
+  "github-actions": {
+    "description": "The workflow templates of this repository too, so that the pins move here and sync.sh carries them.",
+    "managerFilePatterns": [
+      "/(^|/)audit[^/]*\\.yml\\.template$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The Renovate image, pinned by version and digest: the scheduled workflow runs it, and this repository validates the preset with it.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/(renovate|static_analysis)\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?<depName>ghcr\\.io/renovatebot/renovate):(?<currentValue>[0-9.]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
   "packageRules": [
     {
-      "description": "Never auto-merge anything. Every dep bump is operator-approved.",
-      "matchManagers": ["cargo", "github-actions", "npm"],
-      "automerge": false
+      "description": "The routine lane: everything that is neither a major nor a breaking 0.x bump, in one pull request per repository, always on the same branch.",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pin",
+        "pinDigest"
+      ],
+      "groupName": "routine dependencies",
+      "group": {
+        "branchTopic": "routine"
+      },
+      "prTitleStrict": true
+    },
+    {
+      "description": "One repository in four each Monday of the month, so that about three routine pull requests open a week. The first Monday is the default (schedule above): edamame_app, edamame_core, threatmodels, and any repository not named here.",
+      "matchRepositories": [
+        "edamametechnologies/edamame_foundation",
+        "edamametechnologies/flodbadd",
+        "edamametechnologies/edamame_backend"
+      ],
+      "schedule": [
+        "* * 8-14 * 1"
+      ]
+    },
+    {
+      "description": "Third Monday.",
+      "matchRepositories": [
+        "edamametechnologies/edamame_helper",
+        "edamametechnologies/edamame_posture_cli",
+        "edamametechnologies/edamame_cli"
+      ],
+      "schedule": [
+        "* * 15-21 * 1"
+      ]
+    },
+    {
+      "description": "Fourth Monday.",
+      "matchRepositories": [
+        "edamametechnologies/undeadlock",
+        "edamametechnologies/threatmodels-rs",
+        "edamametechnologies/flodviddar",
+        "edamametechnologies/edamame_supply_chain"
+      ],
+      "schedule": [
+        "* * 22-28 * 1"
+      ]
+    },
+    {
+      "description": "A 0.x crate or package breaks its users on a minor bump: offer the newest patch of the line in use apart from the next minor. The patch stays in the routine pull request.",
+      "matchCurrentVersion": "/^0\\./",
+      "separateMinorPatch": true
+    },
+    {
+      "description": "Majors, and minors of a 0.x: listed on the Dependency Dashboard, opened when someone ticks them there, one pull request each.",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true,
+      "addLabels": [
+        "dep-major-review-required"
+      ],
+      "groupName": null
+    },
+    {
+      "description": "The same for the minors of a 0.x.",
+      "matchCurrentVersion": "/^0\\./",
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "dependencyDashboardApproval": true,
+      "addLabels": [
+        "dep-major-review-required"
+      ],
+      "groupName": null
     },
     {
       "description": "Our own crates, in every manager: commit_all.sh in edamame_app moves them (Cargo.toml and Cargo.lock), never Renovate, which would race its lockfile cascade. Matched by the name the manifest gives them (depName): the packageName of a git dependency is its URL, matched by the next rule.",
@@ -58,47 +166,125 @@
       "enabled": false
     },
     {
+      "description": "Our own Swift packages: SwiftPM dependencies are named by owner and repository, which the two rules above do not match.",
+      "matchManagers": [
+        "swift"
+      ],
+      "matchPackageNames": [
+        "edamametechnologies/**"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Rust: keep the Cargo.toml requirements and move Cargo.lock. Pinning them (=x.y.z) would break resolution between the workspace crates that depend on one another (two exact pins of one crate cannot both hold); Cargo.lock already pins every version. A requirement is raised only when the new version falls outside it.",
-      "matchManagers": ["cargo"],
+      "matchManagers": [
+        "cargo"
+      ],
       "rangeStrategy": "update-lockfile"
     },
     {
-      "description": "Major Rust dep bumps: explicit review label, no auto-batch with patch bumps.",
-      "matchManagers": ["cargo"],
-      "matchUpdateTypes": ["major"],
-      "addLabels": ["dep-major-review-required"],
+      "description": "A requirement written =x.y.z is held there on purpose: moved only on approval.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchCurrentValue": "/^=/",
+      "dependencyDashboardApproval": true,
       "groupName": null
     },
     {
-      "description": "Minor + patch Rust dep bumps: group by week so the dependency dashboard stays readable.",
-      "matchManagers": ["cargo"],
-      "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "rust-deps-weekly"
+      "description": "The Rust toolchain (rust-toolchain.toml) moves only on approval from the Dependency Dashboard: a new toolchain adds and renames clippy lints, so the bump recounts the clippy baselines (ci/clippy_ratchet.py update) and lands in every repository at once, never as one repository's PR.",
+      "matchManagers": [
+        "rust-toolchain"
+      ],
+      "dependencyDashboardApproval": true,
+      "groupName": null
     },
     {
-      "description": "The Rust toolchain (rust-toolchain.toml) moves only on approval from the Dependency Dashboard: a new toolchain adds and renames clippy lints, so the bump recounts the clippy baselines (ci/clippy_ratchet.py update) and lands in every repository at once, never as one repository's PR.",
-      "matchManagers": ["rust-toolchain"],
-      "dependencyDashboardApproval": true
+      "description": "pub: keep the caret of pubspec.yaml and raise its floor; pubspec.lock follows.",
+      "matchManagers": [
+        "pub"
+      ],
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "The Dart and Flutter toolchain constraints move by hand, with the Flutter SDK the builds install.",
+      "matchDatasources": [
+        "dart-version",
+        "flutter-version"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "flutter_rust_bridge: the Dart package, the Rust crate, the code generator and the generated files are one version, moved together by hand.",
+      "matchDepNames": [
+        "flutter_rust_bridge"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "SwiftPM: move the requirement with the version.",
+      "matchManagers": [
+        "swift"
+      ],
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "pip and npm: exact versions (rangeStrategy pin above); a requirements file pinned by hash gets the new hashes in the same pull request.",
+      "matchManagers": [
+        "pip_requirements",
+        "npm"
+      ],
+      "rangeStrategy": "pin"
     },
     {
       "description": "GitHub Actions: pin to commit SHAs, not tags (defends against tag-rewrite supply-chain attacks).",
-      "matchManagers": ["github-actions"],
+      "matchManagers": [
+        "github-actions"
+      ],
       "pinDigests": true
     },
     {
+      "description": "Workflows: the actions only. The runner images and the SDK versions a setup action installs move by hand, with the builds that depend on them.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepTypes": [
+        "github-runner",
+        "uses-with"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Our own posture action stays on its moving v1 tag, unpinned and unmanaged: an admin moves v1 after verifying a release (v* tags are admin-only), and release_all.sh reads action.yml at refs/tags/v1 to decide what its jobs will do. A digest would freeze every gate on the release it names. edamame_app/tools/pin_actions.py exempts the same reference.",
-      "matchManagers": ["github-actions"],
-      "matchPackageNames": ["edamametechnologies/edamame_posture_action"],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "edamametechnologies/edamame_posture_action"
+      ],
       "pinDigests": false,
       "enabled": false
     },
     {
       "description": "GitHub Actions from edamametechnologies/* are first-party, no minimum-release-age delay.",
-      "matchManagers": ["github-actions"],
-      "matchPackageNames": ["edamametechnologies/**"],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "edamametechnologies/**"
+      ],
       "minimumReleaseAge": "0 days"
+    },
+    {
+      "description": "audit.yml is a mirror of the template in edamame_supply_chain: its pins move there, and sync.sh copies them.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchFileNames": [
+        ".github/workflows/audit.yml"
+      ],
+      "enabled": false
     }
   ],
-  "ignoreDeps": [],
-  "osvVulnerabilityAlerts": true
+  "ignoreDeps": []
 }

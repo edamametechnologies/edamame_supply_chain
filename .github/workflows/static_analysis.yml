@@ -52,8 +52,16 @@ jobs:
           "$bin/shellcheck" --version
           "$bin/actionlint" --version
 
-      - name: Test the lint ratchet
-        run: python3 -m unittest discover -s ci -p 'test_lint_ratchet.py'
+      - name: Test the tools
+        run: python3 -m unittest discover -s ci -p 'test_*.py'
 
       - name: Shell and workflow lint ratchet
         run: python3 ci/lint_ratchet.py check
+
+      # An invalid preset stops Renovate in every repository that extends it.
+      - name: Validate the Renovate preset
+        run: |
+          set -euo pipefail
+          docker run --rm --network none -v "$PWD:/preset:ro" --entrypoint renovate-config-validator \
+            ghcr.io/renovatebot/renovate:45.44.5@sha256:cd8c4b60e1fd612ad9d571919d31b55c8c628c1535fb3bd3801a8a105cf25d51 \
+            --strict /preset/renovate-base.json /preset/renovate.json

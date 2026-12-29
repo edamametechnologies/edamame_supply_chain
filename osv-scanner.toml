@@ -1,0 +1,13 @@
+# Advisories accepted in the lockfiles that are not Rust (CANONICAL SOURCE).
+#
+# ci/lockfile_audit.py passes this file to osv-scanner for every repository, so
+# a repository cannot accept an advisory on its own. The Rust side is
+# deny.toml's [advisories] list.
+#
+# Each entry says why the advisory does not apply and when to look again
+# (ci/test_lockfile_audit.py refuses one without):
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# ignoreUntil = 2027-03-31
+# reason = "NOT APPLICABLE: ..."

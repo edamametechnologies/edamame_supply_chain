@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
-# sync.sh - Mirror canonical supply-chain config into every Rust repo.
+# sync.sh - Mirror canonical supply-chain config into every repo it covers.
 #
 # Source of truth lives in edamametechnologies/edamame_supply_chain.
-# This script:
-#   * copies deny.toml -> <repo>/deny.toml
-#   * copies audit.yml.template -> <repo>/.github/workflows/audit.yml
-#   * copies renovate.json.template -> <repo>/renovate.json
+# Into a Rust repo, this script copies:
+#   * deny.toml -> <repo>/deny.toml
+#   * audit.yml.template -> <repo>/.github/workflows/audit.yml
+#   * renovate.json.template -> <repo>/renovate.json
+# Into a repo with no Rust crate at its root:
+#   * audit-lockfiles.yml.template -> <repo>/.github/workflows/audit.yml
+#   * renovate.json.template -> <repo>/renovate.json
+# and renovate.json.template -> renovate.json of this repository.
 #
 # Usage:
 #   ./sync.sh                # apply (default)
 #   ./sync.sh --check        # exit non-zero if any repo is out of sync
 #   ./sync.sh --dry-run      # show diffs without writing
 #
-# Prerequisites: every Rust repo cloned as a sibling of edamame_supply_chain.
+# Prerequisites: every repo cloned as a sibling of edamame_supply_chain.
 
 set -euo pipefail
 
@@ -31,6 +35,14 @@ RUST_REPOS=(
     edamame_helper
     edamame_posture
     edamame_cli
+    flodviddar
+)
+
+# Repos whose lockfiles are not Rust (pub, SwiftPM, pip): no deny.toml, and the
+# form of audit.yml without cargo-deny.
+LOCKFILE_REPOS=(
+    edamame_app
+    threatmodels
 )
 
 DRY_RUN=false
@@ -44,9 +56,10 @@ esac
 
 CANON_DENY="$SCRIPT_DIR/deny.toml"
 CANON_AUDIT="$SCRIPT_DIR/audit.yml.template"
+CANON_AUDIT_LOCKFILES="$SCRIPT_DIR/audit-lockfiles.yml.template"
 CANON_RENOVATE="$SCRIPT_DIR/renovate.json.template"
 
-for f in "$CANON_DENY" "$CANON_AUDIT" "$CANON_RENOVATE"; do
+for f in "$CANON_DENY" "$CANON_AUDIT" "$CANON_AUDIT_LOCKFILES" "$CANON_RENOVATE"; do
     if [[ ! -f "$f" ]]; then
         echo "ERROR: missing canonical file: $f" >&2
         exit 1
@@ -123,13 +136,31 @@ for repo in "${RUST_REPOS[@]}"; do
     echo
 done
 
+for repo in "${LOCKFILE_REPOS[@]}"; do
+    repo_path="$PARENT_DIR/$repo"
+    echo "--- $repo ---"
+    if [[ ! -d "$repo_path" ]]; then
+        echo "    SKIP  not cloned at $repo_path"
+        SKIPPED=$((SKIPPED + 1))
+        echo
+        continue
+    fi
+    copy_canonical "$CANON_AUDIT_LOCKFILES" "$repo_path/.github/workflows/audit.yml"     ".github/workflows/audit.yml"
+    copy_canonical "$CANON_RENOVATE" "$repo_path/renovate.json"                          "renovate.json"
+    echo
+done
+
+echo "--- edamame_supply_chain ---"
+copy_canonical "$CANON_RENOVATE" "$SCRIPT_DIR/renovate.json"                             "renovate.json"
+echo
+
 echo "========================================="
 if [[ "$CHECK" == true ]]; then
     if [[ "$DRIFT" -gt 0 ]]; then
         echo "DRIFT DETECTED: $DRIFT file(s) out of sync. Run ./sync.sh to fix."
         exit 1
     else
-        echo "OK: all Rust repos in sync with canonical supply-chain config."
+        echo "OK: every repo cloned here is in sync with canonical supply-chain config ($SKIPPED skipped)."
         exit 0
     fi
 elif [[ "$DRY_RUN" == true ]]; then
