@@ -23,9 +23,9 @@ that is fine for external readers to inspect.
 | File | Purpose |
 |---|---|
 | [`deny.toml`](deny.toml) | Canonical `cargo-deny` policy. Mirrored into each Rust repo by `sync.sh`. |
-| [`audit.yml.template`](audit.yml.template) | CI workflow template of a Rust repo (cargo-deny, drift check, lockfiles that are not Rust). Stamped into each repo by `sync.sh`. |
+| [`audit.yml.template`](audit.yml.template) | CI workflow template of a Rust repo (cargo-deny, drift check, lockfiles cargo-deny does not read). Stamped into each repo by `sync.sh`. |
 | [`audit-lockfiles.yml.template`](audit-lockfiles.yml.template) | The same without cargo-deny, for a repo with no Rust crate at its root. |
-| [`ci/lockfile_audit.py`](ci/lockfile_audit.py) | The gate both workflows run on the lockfiles that are not Rust. |
+| [`ci/lockfile_audit.py`](ci/lockfile_audit.py) | The gate both workflows run on the lockfiles cargo-deny does not read. |
 | [`osv-scanner.toml`](osv-scanner.toml) | The advisories that gate accepts, each with a reason and an end date. |
 | [`renovate.json.template`](renovate.json.template) | Per-repo Renovate config template that `extends` `renovate-base.json`. Stamped into each repo by `sync.sh`. |
 | [`renovate-base.json`](renovate-base.json) | Renovate base config that every per-repo `renovate.json` extends. Lives here (not in the private `edamame_rules`) so Renovate can resolve the `extends` URL for public consumers without a token. |
@@ -45,16 +45,19 @@ Hard gates wired into each repo's CI (`.github/workflows/audit.yml`):
 * **`licenses`** -- explicit allow-list. Anything outside it fails. No
   crate is exempt: the forks of third-party crates this organization
   hosts are read like any other.
-* **Lockfiles that are not Rust** (pub, SwiftPM, pip, npm, Gradle) -- a
+* **Lockfiles cargo-deny does not read** (pub, SwiftPM, pip, npm, Gradle,
+  and a `Cargo.lock` below the root) -- a
   Critical or High advisory fails the build (`ci/lockfile_audit.py`, on
   osv-scanner pinned by checksum). So does an advisory nobody has scored
   yet, a lockfile the scanner cannot read, and a scanner that reports
   nothing on a release known to be vulnerable, which the gate scans first
   on every run. Lower advisories are listed. No scanner reads
   `Podfile.lock`: no advisory database covers CocoaPods, and the gate says
-  "not measured". It says so too of a `Cargo.lock` below the root, which
-  cargo-deny does not see.
+  "not measured".
 * **`bans.multiple-versions = warn`** -- visibility, does not gate.
+* **`bans.deny`** -- a second TLS stack (`aws-lc-rs`, `native-tls`,
+  `openssl-sys`) in what a build compiles fails the build: the workspace
+  uses rustls with the ring provider.
 * **`bans.wildcards = warn`** with `allow-wildcard-paths = true` -- real
   `foo = "*"` declarations are surfaced, but git/path workspace deps are
   permitted (`flip local` mode and the canonical EDAMAME workspace
@@ -202,8 +205,8 @@ exact `@v1.2.8`) is checked like every other `uses:`.
 
 **Defended by `deny.toml::advisories.{vulnerability, yanked} = "deny"`,
 `deny.toml::licenses.allow` allow-list, `deny.toml::sources.unknown-registry = "deny"`,
-`deny.toml::sources.allow-git` allow-list, and for the lockfiles that are
-not Rust by `ci/lockfile_audit.py`.** Per-repo `audit.yml`
+`deny.toml::sources.allow-git` allow-list, and for the lockfiles
+cargo-deny does not read by `ci/lockfile_audit.py`.** Per-repo `audit.yml`
 runs `cargo-deny --all-features check {advisories,licenses,bans,sources}`
 and the lockfile gate on every push and PR that touches a lockfile, plus a
 daily 04:00 UTC cron, so a regression is caught within at most 24h
@@ -249,7 +252,8 @@ mistake the current policy for a complete supply-chain story.
 
 ## Accepting an advisory
 
-Rust: an entry in `deny.toml::[advisories]` with its reason. Anything else:
+Rust, whichever `Cargo.lock` holds the crate: an entry in
+`deny.toml::[advisories]` with its reason. Anything else:
 an `[[IgnoredVulns]]` entry in `osv-scanner.toml` with a reason and an
 `ignoreUntil` date. Both live here only: the audit workflow reads the
 canonical copies, so a repository cannot accept an advisory on its own.
@@ -297,7 +301,7 @@ cargo deny check bans        # wildcards, multiple-versions, banned crates
 cargo deny check sources     # crates.io / git allow-list
 ```
 
-The lockfiles that are not Rust, from any repo (osv-scanner installed):
+The lockfiles cargo-deny does not read, from any repo (osv-scanner installed):
 
 ```bash
 python3 ../edamame_supply_chain/ci/lockfile_audit.py .
@@ -320,11 +324,11 @@ edamame_posture       (PUBLIC)
 edamame_cli           (PUBLIC)
 ```
 
-The repos whose lockfiles are not Rust:
+The repos with no Rust crate at the root:
 
 ```
 edamame_app           (INTERNAL)  pub, SwiftPM, pip
-threatmodels          (PUBLIC)    pip
+threatmodels          (PUBLIC)    pip, and the Cargo.lock of its tests
 ```
 
 Each has a `.github/workflows/audit.yml` synced from
@@ -340,7 +344,7 @@ workflow:
 3. Runs a drift check that fetches this repository at `main` and
    confirms the consumer repo's `deny.toml` matches the canonical copy
    (Rust repos).
-4. Runs `ci/lockfile_audit.py` on the lockfiles that are not Rust.
+4. Runs `ci/lockfile_audit.py` on the lockfiles cargo-deny does not read.
 
 ## License
 

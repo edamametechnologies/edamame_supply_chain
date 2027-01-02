@@ -142,20 +142,56 @@ class Gate(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("read no package", out)
 
-    def test_every_format_is_found_and_cargo_is_left_to_cargo_deny(self):
+    def test_every_format_is_found_and_the_root_cargo_lock_is_left_to_cargo_deny(self):
         names = ["pubspec.lock", "a/Package.resolved", "requirements.txt", "b/requirements-sign.txt",
-                 "android/gradle.lockfile", "android/buildscript-gradle.lockfile", "web/package-lock.json"]
-        for name in names + ["Cargo.lock", "src/test/Cargo.lock", "ios/Podfile.lock", "notes.txt"]:
+                 "android/gradle.lockfile", "android/buildscript-gradle.lockfile", "web/package-lock.json",
+                 "src/test/Cargo.lock"]
+        for name in names + ["Cargo.lock", "ios/Podfile.lock", "notes.txt"]:
             self.track(name, "clean")
         (self.repo / "yarn.lock").write_text("untracked")
         readable, unreadable = la.tracked_lockfiles(self.repo)
         self.assertEqual(readable, sorted(names))
-        self.assertEqual(unreadable, ["ios/Podfile.lock", "src/test/Cargo.lock"])
+        self.assertEqual(unreadable, ["ios/Podfile.lock"])
         code, out = self.gate()
         self.assertEqual(code, 0)
         self.assertIn("ios/Podfile.lock: not measured", out)
-        self.assertIn("src/test/Cargo.lock: not measured", out)
-        self.assertNotIn("::notice::Cargo.lock", out)
+        self.assertIn("src/test/Cargo.lock: 0 advisories", out)
+        self.assertNotIn("\nCargo.lock", out)
+
+    def test_a_vulnerable_crate_below_the_root_stops_the_build(self):
+        self.track("src/test/Cargo.lock", "PINS-A")
+        self.answer("PINS-A", package("x", "1", ("RUSTSEC-2026-9999", "9.8", None)))
+        code, out = self.gate()
+        self.assertEqual(code, 1)
+        self.assertIn("::error::src/test/Cargo.lock: x 1: RUSTSEC-2026-9999 (9.8)", out)
+
+    def test_what_deny_toml_accepts_is_accepted_in_a_cargo_lock_only(self):
+        policy = tomllib.loads((HERE.parent / "deny.toml").read_text())
+        accepted = policy["advisories"]["ignore"][0]["id"]
+        self.answer("PINS-A", package("x", "1", (accepted, "", None), ("RUSTSEC-2026-9998", "3.0", None)))
+        self.track("src/test/Cargo.lock", "PINS-A")
+        code, out = self.gate()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"x 1: {accepted} (unscored): accepted in deny.toml", out)
+        self.assertIn("src/test/Cargo.lock: 1 advisories, 0 that stop the build", out)
+        self.track("requirements.txt", "PINS-A")
+        self.assertEqual(self.gate()[0], 1)
+
+    def test_a_cargo_lock_of_our_own_crates_only_has_nothing_to_look_up(self):
+        # What osv-scanner 2.8.1 does with such a file.
+        self.answers["[[package]]"] = {"rc": 128, "packages": None, "said": "No package sources found"}
+        own = 'version = 4\n\n[[package]]\nname = "probe"\nversion = "0.1.0"\n'
+        self.track("ebpf/Cargo.lock", own)
+        code, out = self.gate()
+        self.assertEqual(code, 0, out)
+        self.assertIn("ebpf/Cargo.lock: no crate from a registry or git", out)
+        # One crate from outside: the scanner has to answer.
+        self.track("ebpf/Cargo.lock", own + '\n[[package]]\nname = "x"\nversion = "1.0.0"\nsource = "registry+x"\n')
+        self.assertIn("ebpf/Cargo.lock: not measured: osv-scanner exited 128", self.gate()[1])
+        # No crate at all is not a lockfile of our own crates.
+        self.answers["version = 4"] = self.answers.pop("[[package]]")
+        self.track("ebpf/Cargo.lock", "version = 4\n")
+        self.assertEqual(self.gate()[0], 1)
 
     def test_a_repository_without_lockfile_needs_no_scanner(self):
         self.track("Cargo.lock", "clean")
@@ -178,7 +214,7 @@ class Templates(unittest.TestCase):
     @staticmethod
     def steps(name):
         text = (HERE.parent / name).read_text()
-        start = text.index("      # The lockfiles that are not Rust")
+        start = text.index("      # The lockfiles cargo-deny does not read")
         return text[start:text.index("      - name: EDAMAME Posture vulnerability gate", start)]
 
     def test_the_lockfile_steps_are_the_same_text(self):

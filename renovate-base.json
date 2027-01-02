@@ -66,6 +66,18 @@
         "(?<depName>ghcr\\.io/renovatebot/renovate):(?<currentValue>[0-9.]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "osv-scanner in the workflow templates: the tag of its release, and the checksum that release publishes. cargo-deny beside it moves by hand: its release publishes the checksum in a file that does not name the archive, and Renovate would write the checksum of that file.",
+      "managerFilePatterns": [
+        "/(^|/)audit[^/]*\\.yml\\.template$/"
+      ],
+      "matchStrings": [
+        "OSV_SCANNER_VERSION: \"(?<currentValue>v[0-9.]+)\"\\s+OSV_SCANNER_SHA256: (?<currentDigest>[a-f0-9]{64})"
+      ],
+      "depNameTemplate": "google/osv-scanner",
+      "datasourceTemplate": "github-release-attachments"
     }
   ],
   "packageRules": [
@@ -145,6 +157,20 @@
         "dep-major-review-required"
       ],
       "groupName": null
+    },
+    {
+      "description": "libp2p's component crates, which name each other's 0.x versions: one pull request for all of them, still on approval. Patches stay in the routine pull request.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "libp2p-*"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor"
+      ],
+      "groupName": "libp2p"
     },
     {
       "description": "Our own crates, in every manager: commit_all.sh in edamame_app moves them (Cargo.toml and Cargo.lock), never Renovate, which would race its lockfile cascade. Matched by the name the manifest gives them (depName): the packageName of a git dependency is its URL, matched by the next rule.",

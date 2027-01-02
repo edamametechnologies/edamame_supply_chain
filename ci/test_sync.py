@@ -108,6 +108,18 @@ class Preset(unittest.TestCase):
         self.assertNotIn("changelogs", lane["prBodyTemplate"])
         self.assertEqual(lane["commitMessageSuffix"], "")
 
+    def test_the_scanner_moves_with_its_checksum_in_both_templates(self):
+        manager = next(m for m in self.preset["customManagers"]
+                       if m.get("depNameTemplate") == "google/osv-scanner")
+        files = re.compile(manager["managerFilePatterns"][0].strip("/"))
+        pin = re.compile(manager["matchStrings"][0].replace("(?<", "(?P<"))
+        for name in ("audit.yml.template", "audit-lockfiles.yml.template"):
+            self.assertTrue(files.search(name))
+            text = (ROOT / name).read_text()
+            self.assertEqual(len(pin.findall(text)), text.count("/osv-scanner/releases/"), name)
+            # Renovate asks GitHub for the release by the value as it is written.
+            self.assertIn("/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/", text)
+
     def test_at_most_four_repositories_share_a_monday(self):
         covered = {"edamame_posture_cli" if r == "edamame_posture" else r
                    for r in listed("RUST_REPOS") + listed("LOCKFILE_REPOS")} | {"edamame_supply_chain"}
